@@ -1,12 +1,12 @@
 {
   "name": "ds5-haptics",
-  "version": "0.4.20",
+  "version": "0.4.21",
   "description": "MHWild_PS5震动修复 Decky plugin",
   "repository": "https://github.com/tangjiahui-cn/ds5-haptics",
   "type": "module",
   "scripts": {
-    "build": "pnpm typecheck && node scripts/gen-version.mjs && rollup -c",
-    "typecheck": "tsc --noEmit"
+    "build": "pnpm typecheck && rollup -c",
+    "typecheck": "node scripts/gen-version.mjs && tsc --noEmit"
   },
   "devDependencies": {
     "@decky/rollup": "^1.0.1",

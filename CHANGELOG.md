@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.4.21
+
+- 修复全新检出的仓库中 `pnpm typecheck` 因缺少生成的 `src/version.ts` 而失败的问题：`typecheck` 现在会先生成版本文件；
+- v0.4.20 因 CI 未通过未创建 Release，请使用 v0.4.21（包含 v0.4.20 的全部改动）。
+
 ## v0.4.20
 
 - 根 `package.json` 补充 `repository` 字段，修复 DeckyHub 无法验证已安装插件身份、无法提供更新的问题（#1）；
