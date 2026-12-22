@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.20
+
+- 根 `package.json` 补充 `repository` 字段，修复 DeckyHub 无法验证已安装插件身份、无法提供更新的问题（#1）；
+- 仓库切换到 pnpm，新增 `typecheck` 脚本并将其接入 `pnpm build` 与 CI（Node 24）；
+- 修复 `set_vibration_enabled` 调用缺少返回类型导致的 TypeScript 报错（不改变运行行为）。
+
 ## v0.4.19
 
 - 清理 v0.4.18 遗漏的旧缓存代码（刷新震动里的 haptics_4ch 写入与已废弃的清理函数）。
