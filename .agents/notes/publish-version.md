@@ -8,7 +8,7 @@
 4. 确认根 `package.json` 含 DeckyHub 要求的 `repository`：`https://github.com/tangjiahui-cn/ds5-haptics`。
 5. 本地验证：
    - `pnpm install --frozen-lockfile`
-   - `pnpm build`（已包含 `pnpm typecheck`）
+   - `pnpm build`（生成 `src/version.ts` → `tsc --noEmit` → `rollup`）
    - 改过 Python 时运行 `python3 -m py_compile main.py mhwild_haptics.py`
    - 改过 shell 脚本时运行 `bash -n scripts/*.sh`
 6. 提交版本改动，沿用仓库风格，例如 `fix: <摘要> (vX.Y.Z)` 或 `chore: <摘要> (vX.Y.Z)`。

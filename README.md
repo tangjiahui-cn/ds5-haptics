@@ -184,8 +184,7 @@ python3 mhwild_haptics.py profiles --json
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm typecheck
-pnpm build   # 生成 src/version.ts 与 dist/index.js
+pnpm build   # 生成 src/version.ts、类型检查并产出 dist/index.js
 ```
 
 手动打包（zip 顶层目录必须为 `DS5-Haptics/`）：

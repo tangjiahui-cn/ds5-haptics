@@ -35,14 +35,13 @@ docs/screenshot.png          # README 截图
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm typecheck                          # tsc --noEmit
-pnpm build                              # 生成 src/version.ts → typecheck → rollup 到 dist/index.js
+pnpm build                              # 生成 src/version.ts → tsc --noEmit → rollup 到 dist/index.js
 python3 -m py_compile main.py mhwild_haptics.py
 bash -n scripts/*.sh
 ```
 
-- `package.json` 的 `build` 已包含 `pnpm typecheck`，不要移除；改动 `src/index.tsx` 后必须确保 `pnpm typecheck` 和 `pnpm build` 通过。打包成功本身不代表类型检查通过。
-- `src/index.tsx` 会 import 生成的 `src/version.ts`，因此 `typecheck` 脚本会先执行 `node scripts/gen-version.mjs`，确保全新检出时也能通过；调整脚本顺序时不要破坏这一点。
+- `package.json` 只保留一个 `build` 入口：依次执行 `node scripts/gen-version.mjs`、`tsc --noEmit`、`rollup -c`。改动 `src/index.tsx` 后必须确保 `pnpm build` 通过。
+- `src/index.tsx` 会 import 生成的 `src/version.ts`，所以必须先运行 `gen-version.mjs` 再执行 `tsc --noEmit`；不要调换这个顺序，也不要把版本生成挪到类型检查之后。
 - `src/version.ts` 由 `scripts/gen-version.mjs` 从 `package.json` 的 `version` 生成，`dist/` 是构建产物；两者都被 `.gitignore` 忽略，不要提交。
 - 在非 SteamOS 机器上只做静态验证。不要在非目标机器上运行 UCM 修复 / 恢复脚本，也不要假设 `pactl` 可用。
 - 文档为中英双语：默认中文 [README.md](README.md)，英文 [README.en.md](README.en.md)。改动命令、依赖或用户可见行为时，两份 README 同步更新。
@@ -81,7 +80,7 @@ bash -n scripts/*.sh
 ## 构建、CI 与发布
 
 - `pnpm build` 产物是 `dist/index.js`；`src/version.ts` 自动生成。
-- `.github/workflows/build.yml`：`pnpm/action-setup@v4`（读取 `packageManager`）→ `setup-node@v4`（Node 24、pnpm 缓存）→ `pnpm install --frozen-lockfile` → `pnpm typecheck` → `pnpm build` → 打包 zip 并上传 Artifact。推送 `v*` 标签时额外创建 GitHub Release 并附带 `DS5-Haptics.zip`（workflow 需要 `contents: write`）。
+- `.github/workflows/build.yml`：`pnpm/action-setup@v4`（读取 `packageManager`）→ `setup-node@v4`（Node 24、pnpm 缓存）→ `pnpm install --frozen-lockfile` → `pnpm build` → 打包 zip 并上传 Artifact。推送 `v*` 标签时额外创建 GitHub Release 并附带 `DS5-Haptics.zip`（workflow 需要 `contents: write`）。
 - 手工打包结构（zip 顶层目录必须为 `DS5-Haptics/`）：`plugin.json`、`package.json`、`main.py`、`mhwild_haptics.py` 和 `dist/index.js`。
 - **注意**：workflow 的 `on.push.branches` 是 `[main]`，但仓库默认分支是 `master`。推送到 `master` 的普通 push 不会触发 CI；PR、`workflow_dispatch` 和 `v*` 标签会触发。README 中已注明这一点，修 workflow 时要同步改 README。
 - 发布新版本前必须阅读 [.agents/notes/publish-version.md](.agents/notes/publish-version.md)。不要修改已发布的 tag、Release 或其 zip 资产，发布用新的版本号。

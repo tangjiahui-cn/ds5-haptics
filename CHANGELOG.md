@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.4.22
+
+- 构建流程统一为单一入口：`pnpm build` 依次生成 `src/version.ts`、执行 `tsc --noEmit` 类型检查并打包；
+- 移除独立的 `typecheck` 脚本与 CI 的 Type check 步骤，避免类型检查产生写文件副作用；构建产物与运行行为不变。
+
 ## v0.4.21
 
 - 修复全新检出的仓库中 `pnpm typecheck` 因缺少生成的 `src/version.ts` 而失败的问题：`typecheck` 现在会先生成版本文件；
