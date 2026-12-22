@@ -62,13 +62,13 @@ What the plugin does:
 
 ### Install from source
 
-Requires Node.js 20+ and sudo:
+Requires Node.js 22.13+, pnpm 11.26.0, and sudo:
 
 ```bash
 git clone https://github.com/tangjiahui-cn/ds5-haptics.git
 cd ds5-haptics
-npm ci
-npm run build
+pnpm install --frozen-lockfile
+pnpm build
 sudo bash scripts/install-decky-plugin.sh
 ```
 
@@ -183,8 +183,9 @@ python3 mhwild_haptics.py profiles --json
 ## Build and release
 
 ```bash
-npm ci
-npm run build   # generates src/version.ts and dist/index.js
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm build   # generates src/version.ts and dist/index.js
 ```
 
 Manual packaging (the zip's top-level directory must be `DS5-Haptics/`):
@@ -197,7 +198,7 @@ cp dist/index.js "$STAGE/dist/"
 (cd out && zip -r ../DS5-Haptics.zip DS5-Haptics)
 ```
 
-`.github/workflows/build.yml` runs on pushes to `main`, on pull requests, and on `v*` tags: it installs dependencies, builds the frontend, packages `DS5-Haptics.zip`, and uploads it as an artifact. Pushing a `v*` tag also creates a GitHub Release with the zip attached.
+`.github/workflows/build.yml` runs on pushes to `main`, on pull requests, and on `v*` tags: it installs dependencies, type-checks the frontend, builds it, packages `DS5-Haptics.zip`, and uploads it as an artifact. Pushing a `v*` tag also creates a GitHub Release with the zip attached.
 
 To publish a release:
 

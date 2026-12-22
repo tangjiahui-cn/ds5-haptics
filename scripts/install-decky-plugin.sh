@@ -20,7 +20,7 @@ fi
 for f in plugin.json main.py mhwild_haptics.py dist/index.js; do
     if [ ! -e "${REPO_DIR}/${f}" ]; then
         echo "缺少文件：${REPO_DIR}/${f}"
-        echo "请先在仓库根目录执行：npm ci && npm run build"
+        echo "请先在仓库根目录执行：pnpm install --frozen-lockfile && pnpm build"
         exit 1
     fi
 done

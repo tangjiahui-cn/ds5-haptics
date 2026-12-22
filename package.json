@@ -4,7 +4,8 @@
   "description": "MHWild_PS5震动修复 Decky plugin",
   "type": "module",
   "scripts": {
-    "build": "node scripts/gen-version.mjs && rollup -c"
+    "build": "pnpm typecheck && node scripts/gen-version.mjs && rollup -c",
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@decky/rollup": "^1.0.1",
@@ -12,18 +13,15 @@
     "@types/react": "18.3.3",
     "@types/react-dom": "18.3.0",
     "rollup": "^4.22.5",
-    "typescript": "^5.6.2"
+    "typescript": "^7.1.2"
   },
   "dependencies": {
     "@decky/api": "^1.1.2",
     "tslib": "^2.7.0"
   },
-  "pnpm": {
-    "peerDependencyRules": {
-      "ignoreMissing": [
-        "react",
-        "react-dom"
-      ]
-    }
+  "packageManager": "pnpm@11.26.0",
+  "volta": {
+    "node": "24.21.0",
+    "pnpm": "11.26.0"
   }
 }

@@ -134,7 +134,10 @@ const Content = () => {
   const toggleVibration = (enabled: boolean) => {
     setVibeChecked(enabled);
     return wrap(enabled ? "启用震动" : "关闭震动", async () => {
-      const r = await call("set_vibration_enabled", enabled);
+      const r = await call<[boolean], { ok?: boolean; error?: string }>(
+        "set_vibration_enabled",
+        enabled,
+      );
       if (!r?.ok) setVibeChecked(false); // 失败立即回弹
       return r;
     });

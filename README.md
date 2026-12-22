@@ -62,13 +62,13 @@ DualSense 的触觉由音频驱动：USB 连接时控制器暴露一个 4 声道
 
 ### 从源码安装
 
-需要 Node.js 20+ 与 sudo：
+需要 Node.js 22.13+、pnpm 11.26.0 与 sudo：
 
 ```bash
 git clone https://github.com/tangjiahui-cn/ds5-haptics.git
 cd ds5-haptics
-npm ci
-npm run build
+pnpm install --frozen-lockfile
+pnpm build
 sudo bash scripts/install-decky-plugin.sh
 ```
 
@@ -183,8 +183,9 @@ python3 mhwild_haptics.py profiles --json
 ## 构建与发布
 
 ```bash
-npm ci
-npm run build   # 生成 src/version.ts 与 dist/index.js
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm build   # 生成 src/version.ts 与 dist/index.js
 ```
 
 手动打包（zip 顶层目录必须为 `DS5-Haptics/`）：
@@ -197,7 +198,7 @@ cp dist/index.js "$STAGE/dist/"
 (cd out && zip -r ../DS5-Haptics.zip DS5-Haptics)
 ```
 
-`.github/workflows/build.yml` 会在推送到 `main`、提交 Pull Request 以及推送 `v*` 标签时运行：安装依赖、构建前端、打包 `DS5-Haptics.zip` 并上传构建产物；推送 `v*` 标签时还会自动创建 GitHub Release 并附带该 zip。
+`.github/workflows/build.yml` 会在推送到 `main`、提交 Pull Request 以及推送 `v*` 标签时运行：安装依赖、类型检查、构建前端、打包 `DS5-Haptics.zip` 并上传构建产物；推送 `v*` 标签时还会自动创建 GitHub Release 并附带该 zip。
 
 发布新版本：
 
