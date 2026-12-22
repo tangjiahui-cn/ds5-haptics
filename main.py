@@ -18,9 +18,13 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 
 import decky
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mhwild_haptics as haptics_engine
 
 APPID_MHW = "2246340"
 ENGINE = os.path.join(decky.DECKY_PLUGIN_DIR, "mhwild_haptics.py")
@@ -39,6 +43,9 @@ IGNORE_NAME = re.compile(
     re.IGNORECASE,
 )
 WAIT_SECONDS = 20
+UCM_CLOSE_TIMEOUT = 3.0
+UCM_CHANNEL_POLL_INTERVAL = 0.1
+UCM_GAME_RUNNING_ERROR = "退出游戏后切换"
 
 
 # ---------------------------------------------------------------- 进程/引擎
@@ -62,6 +69,16 @@ def _demote():
     os.setuid(uid)
 
 
+def _deck_env():
+    env = dict(os.environ)
+    env.update({
+        "XDG_RUNTIME_DIR": RUNTIME_DIR,
+        "HOME": "/home/deck",
+        "DBUS_SESSION_BUS_ADDRESS": f"unix:path={RUNTIME_DIR}/bus",
+    })
+    return env
+
+
 def _run_engine(gname, *args, timeout=90):
     cmd = [
         "/usr/bin/python3", ENGINE,
@@ -69,12 +86,7 @@ def _run_engine(gname, *args, timeout=90):
         "--game-name", gname or "Monster Hunter Wilds",
         *args,
     ]
-    env = dict(os.environ)
-    env.update({
-        "XDG_RUNTIME_DIR": RUNTIME_DIR,
-        "HOME": "/home/deck",
-        "DBUS_SESSION_BUS_ADDRESS": f"unix:path={RUNTIME_DIR}/bus",
-    })
+    env = _deck_env()
     try:
         r = subprocess.run(
             cmd, capture_output=True, text=True, timeout=timeout,
@@ -88,6 +100,37 @@ def _run_engine(gname, *args, timeout=90):
     except Exception as e:  # noqa: BLE001
         decky.logger.error("engine %s exception: %s", args, e)
         return 1, "", str(e)
+
+
+def _run_as_deck(cmd, timeout=10):
+    try:
+        r = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=max(0.1, timeout),
+            env=_deck_env(), preexec_fn=_demote,
+        )
+        if r.returncode != 0:
+            decky.logger.error(
+                "deck command %s -> rc=%s err=%r",
+                cmd, r.returncode, r.stderr.strip()[:300],
+            )
+        return r.returncode, r.stdout.strip(), r.stderr.strip()
+    except Exception as e:  # noqa: BLE001
+        decky.logger.error("deck command %s exception: %s", cmd, e)
+        return 1, "", str(e)
+
+
+def _restart_audio_services(deadline):
+    """Restart the deck user's audio services before the deadline."""
+    for unit in ("wireplumber", "pipewire"):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False, "重启音频服务超时"
+        code, _out, err = _run_as_deck(
+            ["systemctl", "--user", "restart", unit], timeout=remaining
+        )
+        if code != 0:
+            return False, f"重启 {unit} 失败：{err or f'exit {code}'}"
+    return True, ""
 
 
 def _json_out(gname, *args):
@@ -179,6 +222,7 @@ class Plugin:
     _log_pos = 0
     _log_ok = False
     _probe_4ch = None       # 本次运行的四声道探测结果：None/True/False
+    _ucm_operation_id = 0
 
     # ---------------- 基础设施 ----------------
 
@@ -204,6 +248,19 @@ class Plugin:
                 return cur["appid"], prof
         return "global", profiles.get("global") or {}
 
+    def _ucm_payload(self, status=None):
+        return {
+            "originals": haptics_engine.ucm_originals(),
+            "backups": haptics_engine.ucm_backups(),
+            "sink_channels": (
+                status.get("sink_channels") if isinstance(status, dict) else None
+            ),
+        }
+
+    @staticmethod
+    def _status_has_4ch(status):
+        return isinstance(status, dict) and status.get("sink_channels") == 4
+
     async def get_ui_state(self):
         status = await self._status()
         profiles = await self._profiles()
@@ -221,9 +278,73 @@ class Plugin:
             "probe_4ch": self._probe_4ch,
             "desired_volume": self._desired_volume,
             "wait_total": WAIT_SECONDS,
+            "ucm": self._ucm_payload(status),
         }
 
     # ---------------- 手动操作 ----------------
+
+    async def close_ucm(self):
+        """关闭 UCM，并确认 DualSense 已暴露为 4 声道设备。"""
+        if self._current:
+            return {"ok": False, "error": UCM_GAME_RUNNING_ERROR}
+        self._ucm_operation_id += 1
+        operation_id = self._ucm_operation_id
+        deadline = time.monotonic() + UCM_CLOSE_TIMEOUT
+
+        ok, error = await asyncio.to_thread(haptics_engine.ucm_close_files)
+        if not ok:
+            status = await self._status()
+            return {"ok": False, "error": error, "ucm": self._ucm_payload(status)}
+        if operation_id != self._ucm_operation_id:
+            return {"ok": False, "error": "操作已被新的请求取代", "superseded": True}
+
+        status = await self._status()
+        if operation_id != self._ucm_operation_id:
+            return {"ok": False, "error": "操作已被新的请求取代", "superseded": True}
+        if self._status_has_4ch(status):
+            return {"ok": True, "ucm": self._ucm_payload(status)}
+
+        restart_ok, restart_error = await asyncio.to_thread(
+            _restart_audio_services, deadline
+        )
+
+        while True:
+            if operation_id != self._ucm_operation_id:
+                return {"ok": False, "error": "操作已被新的请求取代", "superseded": True}
+            status = await self._status()
+            if operation_id != self._ucm_operation_id:
+                return {"ok": False, "error": "操作已被新的请求取代", "superseded": True}
+            if self._status_has_4ch(status) and time.monotonic() <= deadline:
+                return {"ok": True, "ucm": self._ucm_payload(status)}
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            await asyncio.sleep(min(UCM_CHANNEL_POLL_INTERVAL, remaining))
+
+        rollback_ok, rollback_error = await asyncio.to_thread(
+            haptics_engine.ucm_rollback_files
+        )
+        status = await self._status()
+        if operation_id != self._ucm_operation_id:
+            return {"ok": False, "error": "操作已被新的请求取代", "superseded": True}
+        if not rollback_ok:
+            return {"ok": False, "error": rollback_error, "ucm": self._ucm_payload(status)}
+        error = "3 秒内未检测到 DualSense 4 声道，已恢复 UCM 文件"
+        if not restart_ok and restart_error:
+            error += f"（{restart_error}）"
+        return {"ok": False, "error": error, "ucm": self._ucm_payload(status)}
+
+    async def restore_ucm(self):
+        """恢复原始 UCM 文件（仅检查原文件，不检查 4 声道）。"""
+        if self._current:
+            return {"ok": False, "error": UCM_GAME_RUNNING_ERROR}
+        self._ucm_operation_id += 1
+        operation_id = self._ucm_operation_id
+        ok, error = await asyncio.to_thread(haptics_engine.ucm_restore_files)
+        status = await self._status()
+        if operation_id != self._ucm_operation_id:
+            return {"ok": False, "error": "操作已被新的请求取代", "superseded": True}
+        return {"ok": ok, "error": error, "ucm": self._ucm_payload(status)}
 
     async def set_vibration_enabled(self, enabled):
         """启用震动开关（游戏内立即生效/恢复；未进游戏只保存）。"""

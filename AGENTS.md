@@ -5,6 +5,7 @@
 ## 必须遵循
 
 - 当用户需要发布新版本时，必须读取 [publish-version.md](.agents/notes/publish-version.md)。
+- 涉及 UCM、4 声道枚举、nudge、进游戏自动启用触觉流时，必须先阅读 [ucm-and-nudge.md](.agents/notes/ucm-and-nudge.md)。
 
 ## 项目概览
 
@@ -20,6 +21,7 @@ mhwild_haptics.py            # 音频 / 触觉引擎（CLI），仅通过 pactl 
 src/index.tsx                # QAM 面板（React / @decky/ui）
 src/version.ts               # 构建时生成（被 gitignore），不要手改
 scripts/                     # 安装、卸载、UCM 修复、gen-version
+tests/test_ucm_control.py    # UCM 文件 / 操作逻辑单元测试
 plugin.json                  # Decky 清单（name: DS5-Haptics）
 package.json                 # pnpm 脚本与依赖（name: ds5-haptics）
 docs/screenshot.png          # README 截图
@@ -31,12 +33,13 @@ docs/screenshot.png          # README 截图
 
 - 包管理器为 **pnpm 11.26.0**（`packageManager` 字段），Node.js 24（Volta 固定 `24.21.0`，CI 使用 `24`）。pnpm 11 要求 Node.js ≥ 22.13。
 - 仓库唯一锁文件是 `pnpm-lock.yaml`。不要新增 `package-lock.json` 或 `yarn.lock`。
-- 当前没有自动化测试、ESLint 或 Prettier 配置。
+- 当前没有 ESLint 或 Prettier 配置；UCM 文件 / 操作逻辑的 Python 单元测试在 `tests/`。
 
 ```bash
 pnpm install --frozen-lockfile
 pnpm build                              # 生成 src/version.ts → tsc --noEmit → rollup 到 dist/index.js
 python3 -m py_compile main.py mhwild_haptics.py
+python3 -m unittest discover -s tests -v
 bash -n scripts/*.sh
 ```
 
@@ -55,8 +58,10 @@ bash -n scripts/*.sh
 - 自动启用 `_on_game_start()`：生效配置 `vibration_enabled` 为 true 时，先等待 2 声道游戏音频流（每 2 秒检查，最多 30 次），检测到后再等待约 20 秒；随后执行 `_apply_sequence`（`apply` → `restore` → `apply`）。成功后应用强度；失败则 `restore` 并把该 profile 的 `vibration_enabled` 写回 false。
 - 手动开关 `set_vibration_enabled()`：未进游戏时只保存；游戏内走同样的序列，成功后才把 `vibration_enabled` 置为 true。
 - 退出游戏 `_on_game_exit()`：存在 `state.json` 快照时执行 `restore --profile <key>`。
-- 暴露给前端、可被 `@decky/api` 的 `call()` 路由调用的方法：`get_ui_state`、`set_vibration_enabled`、`set_volume`、`set_per_game_enabled`、`refresh_vibration`。改名会破坏前端。
+- 暴露给前端、可被 `@decky/api` 的 `call()` 路由调用的方法：`get_ui_state`、`set_vibration_enabled`、`set_volume`、`set_per_game_enabled`、`refresh_vibration`、`close_ucm`、`restore_ucm`。改名会破坏前端。
 - 前端 `call()` 的返回类型需要显式泛型，例如 `call<[boolean], { ok?: boolean }>("set_vibration_enabled", enabled)`；不传时 `Return` 默认为 `void`。
+- UCM 面板：`close_ucm()` 把原 UCM 文件改名 `.bak`；若 DS5 已是 4 声道直接成功，否则以 `deck` 用户重启 `wireplumber` / `pipewire` 并在 3 秒内确认 4 声道；超时用 `.bak` 回滚并返回错误。`restore_ucm()` 要求对应 `.bak` 存在（缺失返回 `.bak不存在`），只按原文件是否恢复判定。游戏运行中（`_current` 非空）两个方法拒绝请求并返回「退出游戏后切换」。
+- `get_ui_state()` 额外返回 `ucm: {originals, backups, sink_channels}`；`plugin.json` 用 `root` flag 运行 UCM 文件操作。`mhwild_haptics.py` 的 `ucm_originals` / `ucm_backups` / `ucm_close_files` / `ucm_rollback_files` / `ucm_restore_files` 是纯文件 helper，也是 `UCM_DIR` / `UCM_FILES` 的唯一来源。
 
 ## 引擎 `mhwild_haptics.py`
 
@@ -67,11 +72,12 @@ bash -n scripts/*.sh
 - `PROFILE_DEFAULTS` 字段：`enabled`（true，是否使用该游戏配置）、`vibration_enabled`（false，进入游戏后自动启用）、`fix`（true，是否尝试建立触觉流）、`volume`（100，面板范围 0–200）、`audio_out`（`"hdmi"`）。
 - 数据目录：`/home/deck/.local/share/mhwild-haptics/`（由 `--data-dir` 指定），包含 `profiles/global.json`、`profiles/<AppID>.json` 和 `state.json`；`state.json` 保存 `in_game`、`appid` 和 `snapshot`（`default_sink`、`sink_name`、`channel_map`、`volume_raw`）。
 - `pactl --format=json` 对含非 ASCII 字符的应用名可能返回 `(null)`；`_sink_input_app_names()` 的文本解析兜底要保留。
-- UCM 修复：`scripts/fix-dualsense-ucm.sh` 把 `/usr/share/alsa/ucm2/USB-Audio/Sony/DualSense-PS5.conf` 与 `DualSense-PS5-HiFi.conf` 改名为 `.bak`，并重启用户级 wireplumber / pipewire；`scripts/restore-dualsense-ucm.sh` 反向恢复。SteamOS 更新可能还原这两个文件，插件检测到后只在面板提示，不会自动执行脚本。
+- UCM：`status_payload()` 返回 `ucm_files`、`ucm_backups`、`sink_channels`。SteamOS 更新可能还原这两个文件，此时下次打开面板会回到入口页。`scripts/fix-dualsense-ucm.sh` / `scripts/restore-dualsense-ucm.sh` 仍可作为手动后备。
 
 ## 前端 `src/index.tsx`
 
-- 用 `@decky/api` 的 `call()` 调用后端方法；每 2 秒轮询 `get_ui_state`。界面文案目前只有中文，没有 i18n，新增文案保持中文风格即可。
+- 用 `@decky/api` 的 `call()` 调用后端方法；现有每 2 秒的 `get_ui_state` 刷新用于阶段、音量和状态显示。UCM 页面状态（`loading | entry | config`）只在 `useQuickAccessVisible` 变为可见时一次性检查，以及 `close_ucm` / `restore_ucm` 后更新；2 秒刷新 MUST NOT 自动切换 UCM 页面。界面文案目前只有中文，没有 i18n，新增文案保持中文风格即可。
+- UCM 入口页只显示提示和「关闭 UCM」按钮；配置页底部是「恢复 UCM」。用 `ui.current` 判断游戏运行中：此时两个按钮禁用，其他配置仍可修改，退出游戏后按钮恢复可点击。
 - 手写 `call` 返回类型时传泛型；读取 `r.ok` 等字段前必须保证 `Return` 不是默认的 `void`。参考 `set_vibration_enabled` 调用处的写法。
 - 开关失败要立即回弹；强度滑块有 350ms 防抖。状态由后端的 `phase` 驱动：`waiting` / `refreshing` 时锁定全部控件，`switching` 时仅强度可调。
 - 版本号来自生成的 `src/version.ts` 的 `PLUGIN_VERSION`，随 `package.json` 的 `version` 更新。

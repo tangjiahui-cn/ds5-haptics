@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { call, definePlugin } from "@decky/api";
+import { call, definePlugin, useQuickAccessVisible } from "@decky/api";
 import {
   ButtonItem,
   Field,
@@ -22,6 +22,28 @@ type UiState = {
   effective?: any;
   desired_volume?: number;
   probe_4ch?: boolean | null;
+  ucm?: UcmState;
+};
+
+type UcmState = {
+  originals?: string[];
+  backups?: string[];
+  sink_channels?: number | null;
+};
+
+type UcmResult = {
+  ok?: boolean;
+  error?: string;
+  superseded?: boolean;
+  ucm?: UcmState;
+};
+
+const UCM_PROMPT =
+  "关闭UCM以启用手柄四声道，只影响PS5手柄（ucm文件随时可恢复）";
+
+const ucmViewFromState = (ucm?: UcmState): "entry" | "config" | null => {
+  if (!ucm || !Array.isArray(ucm.originals)) return null;
+  return ucm.originals.length > 0 ? "entry" : "config";
 };
 
 const shortSink = (name?: string | null) => {
@@ -38,9 +60,14 @@ const Content = () => {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [vibeChecked, setVibeChecked] = useState(false);
+  const [ucmView, setUcmView] = useState<"loading" | "entry" | "config">("loading");
+  const [ucmMessage, setUcmMessage] = useState("");
+  const [ucmPending, setUcmPending] = useState(0);
   const volumeRef = useRef(150);
   const editRef = useRef(0);
   const debounce = useRef(0);
+  const ucmRequestRef = useRef(0);
+  const quickAccessVisible = useQuickAccessVisible();
 
   const refresh = async () => {
     try {
@@ -51,11 +78,40 @@ const Content = () => {
     }
   };
 
+  const loadUcmView = async () => {
+    const requestId = ++ucmRequestRef.current;
+    try {
+      const d = await call<[], UiState>("get_ui_state");
+      if (requestId !== ucmRequestRef.current) return;
+      setUi(d || {});
+      const view = ucmViewFromState(d?.ucm);
+      if (view) {
+        setUcmView(view);
+      } else {
+        setUcmMessage("读取 UCM 状态失败");
+      }
+    } catch (e) {
+      console.error("get_ui_state for UCM failed", e);
+      if (requestId === ucmRequestRef.current) {
+        setUcmMessage("读取 UCM 状态失败");
+      }
+    }
+  };
+
   useEffect(() => {
     refresh();
     const t = window.setInterval(refresh, 2000);
     return () => window.clearInterval(t);
   }, []);
+
+  useEffect(() => {
+    if (!quickAccessVisible) {
+      setUcmView("loading");
+      return;
+    }
+    setUcmMessage("");
+    void loadUcmView();
+  }, [quickAccessVisible]);
 
   const status = ui.status || {};
   const effective = ui.effective || {};
@@ -74,6 +130,7 @@ const Content = () => {
     (s: any) => s.channels === 2,
   );
   const sinkConnected = !!status.sink_name;
+  const ucmBusy = ucmPending > 0;
 
   const lockedAll = phase === "waiting" || phase === "refreshing";
   const switching = phase === "switching";
@@ -149,6 +206,56 @@ const Content = () => {
   const refreshVibration = () =>
     wrap("刷新震动", () => call("refresh_vibration"));
 
+  const handleCloseUcm = async () => {
+    if (gameRunning) {
+      setUcmMessage("退出游戏后切换");
+      return;
+    }
+    const requestId = ++ucmRequestRef.current;
+    setUcmPending((n) => n + 1);
+    setUcmMessage("正在关闭 UCM…");
+    try {
+      const r = await call<[], UcmResult>("close_ucm");
+      if (requestId !== ucmRequestRef.current) return;
+      const view = ucmViewFromState(r?.ucm);
+      if (view) setUcmView(view);
+      setUcmMessage(r?.ok ? "" : r?.error || "关闭 UCM 失败");
+      refresh();
+    } catch (e: any) {
+      console.error("close_ucm exception", e);
+      if (requestId === ucmRequestRef.current) {
+        setUcmMessage(`关闭 UCM 失败：${e?.message ?? e}`);
+      }
+    } finally {
+      setUcmPending((n) => Math.max(0, n - 1));
+    }
+  };
+
+  const handleRestoreUcm = async () => {
+    if (gameRunning) {
+      setUcmMessage("退出游戏后切换");
+      return;
+    }
+    const requestId = ++ucmRequestRef.current;
+    setUcmPending((n) => n + 1);
+    setUcmMessage("正在恢复 UCM…");
+    try {
+      const r = await call<[], UcmResult>("restore_ucm");
+      if (requestId !== ucmRequestRef.current) return;
+      const view = ucmViewFromState(r?.ucm);
+      if (view) setUcmView(view);
+      setUcmMessage(r?.ok ? "" : r?.error || "恢复 UCM 失败");
+      refresh();
+    } catch (e: any) {
+      console.error("restore_ucm exception", e);
+      if (requestId === ucmRequestRef.current) {
+        setUcmMessage(`恢复 UCM 失败：${e?.message ?? e}`);
+      }
+    } finally {
+      setUcmPending((n) => Math.max(0, n - 1));
+    }
+  };
+
   const vibrationDesc = (() => {
     if (phase === "waiting")
       return `等待游戏进入游玩（${ui.wait_seconds ?? 0} 秒）`;
@@ -158,6 +265,67 @@ const Content = () => {
     if (vibrationEnabled) return "已启用 · 改强度实时生效";
     return "开启后立即生效";
   })();
+
+  const versionFooter = (
+    <div
+      style={{
+        textAlign: "center",
+        padding: "8px 0 12px",
+        fontSize: 11,
+        color: "#333a42",
+        letterSpacing: "0.05em",
+      }}
+    >
+      v{PLUGIN_VERSION}
+    </div>
+  );
+
+  if (ucmView === "loading") {
+    return (
+      <>
+        <PanelSection>
+          <PanelSectionRow>
+            <Field label="UCM">正在检查 UCM 状态…</Field>
+          </PanelSectionRow>
+          {ucmMessage ? (
+            <PanelSectionRow>
+              <Field label="状态">{ucmMessage}</Field>
+            </PanelSectionRow>
+          ) : null}
+        </PanelSection>
+        {versionFooter}
+      </>
+    );
+  }
+
+  if (ucmView === "entry") {
+    return (
+      <>
+        <PanelSection>
+          <PanelSectionRow>
+            <Field label="UCM 修复">{UCM_PROMPT}</Field>
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <ButtonItem
+              layout="below"
+              disabled={gameRunning}
+              onClick={handleCloseUcm}
+            >
+              关闭 UCM
+            </ButtonItem>
+          </PanelSectionRow>
+          {gameRunning || ucmMessage ? (
+            <PanelSectionRow>
+              <Field label="状态">
+                {ucmMessage || "游戏运行中，退出游戏后切换"}
+              </Field>
+            </PanelSectionRow>
+          ) : null}
+        </PanelSection>
+        {versionFooter}
+      </>
+    );
+  }
 
   return (
     <>
@@ -250,13 +418,6 @@ const Content = () => {
             刷新震动
           </ButtonItem>
         </PanelSectionRow>
-        {(status.ucm_files || []).length > 0 ? (
-          <PanelSectionRow>
-            <Field label="⚠ 音频配置">
-              UCM 配置被系统更新还原，请在桌面终端重新执行 DualSense UCM 修复脚本。
-            </Field>
-          </PanelSectionRow>
-        ) : null}
         {message ? (
           <PanelSectionRow>
             <Field label="状态">{message}</Field>
@@ -264,17 +425,29 @@ const Content = () => {
         ) : null}
       </PanelSection>
 
-      <div
-        style={{
-          textAlign: "center",
-          padding: "8px 0 12px",
-          fontSize: 11,
-          color: "#333a42",
-          letterSpacing: "0.05em",
-        }}
-      >
-        v{PLUGIN_VERSION}
-      </div>
+      <PanelSection>
+        <PanelSectionRow>
+          <ButtonItem
+            layout="below"
+            disabled={gameRunning || ucmBusy}
+            onClick={handleRestoreUcm}
+          >
+            恢复 UCM
+          </ButtonItem>
+        </PanelSectionRow>
+        {gameRunning ? (
+          <PanelSectionRow>
+            <Field label="状态">游戏运行中，退出游戏后切换</Field>
+          </PanelSectionRow>
+        ) : null}
+        {ucmMessage ? (
+          <PanelSectionRow>
+            <Field label="UCM 状态">{ucmMessage}</Field>
+          </PanelSectionRow>
+        ) : null}
+      </PanelSection>
+
+      {versionFooter}
     </>
   );
 };

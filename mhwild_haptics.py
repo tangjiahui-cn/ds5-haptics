@@ -43,6 +43,80 @@ DEFAULT_DATA_DIR = Path.home() / ".local" / "share" / "mhwild-haptics"
 
 UCM_DIR = Path("/usr/share/alsa/ucm2/USB-Audio/Sony")
 UCM_FILES = ("DualSense-PS5.conf", "DualSense-PS5-HiFi.conf")
+UCM_BACKUP_SUFFIX = ".bak"
+
+
+def _ucm_dir(base_dir=None):
+    return Path(base_dir) if base_dir is not None else UCM_DIR
+
+
+def ucm_originals(base_dir=None):
+    """Return the original UCM filenames that currently exist."""
+    directory = _ucm_dir(base_dir)
+    return [name for name in UCM_FILES if (directory / name).exists()]
+
+
+def ucm_backups(base_dir=None):
+    """Return the backup UCM filenames that currently exist."""
+    directory = _ucm_dir(base_dir)
+    return [name for name in UCM_FILES if (directory / f"{name}{UCM_BACKUP_SUFFIX}").exists()]
+
+
+def ucm_close_files(base_dir=None):
+    """Move original UCM files to .bak and verify no original remains.
+
+    Returns (ok, error).  Existing .bak files are overwritten on purpose;
+    .bak state is not a gate for closing UCM.
+    """
+    directory = _ucm_dir(base_dir)
+    try:
+        for name in UCM_FILES:
+            original = directory / name
+            backup = directory / f"{name}{UCM_BACKUP_SUFFIX}"
+            if original.exists():
+                os.replace(original, backup)
+    except OSError as exc:
+        return False, f"关闭 UCM 文件失败：{exc}"
+    remaining = ucm_originals(base_dir)
+    if remaining:
+        return False, f"UCM 文件仍存在：{', '.join(remaining)}"
+    return True, ""
+
+
+def ucm_rollback_files(base_dir=None):
+    """Restore both UCM originals from .bak after a failed close."""
+    directory = _ucm_dir(base_dir)
+    if any(not (directory / f"{name}{UCM_BACKUP_SUFFIX}").exists() for name in UCM_FILES):
+        return False, "回滚失败：.bak不存在"
+    try:
+        for name in UCM_FILES:
+            os.replace(
+                directory / f"{name}{UCM_BACKUP_SUFFIX}",
+                directory / name,
+            )
+    except OSError as exc:
+        return False, f"回滚失败：{exc}"
+    if any(not (directory / name).exists() for name in UCM_FILES):
+        return False, "回滚失败：原 UCM 文件未全部恢复"
+    return True, ""
+
+
+def ucm_restore_files(base_dir=None):
+    """Restore both UCM originals from .bak and verify they exist."""
+    directory = _ucm_dir(base_dir)
+    if any(not (directory / f"{name}{UCM_BACKUP_SUFFIX}").exists() for name in UCM_FILES):
+        return False, ".bak不存在"
+    try:
+        for name in UCM_FILES:
+            os.replace(
+                directory / f"{name}{UCM_BACKUP_SUFFIX}",
+                directory / name,
+            )
+    except OSError as exc:
+        return False, f"恢复 UCM 文件失败：{exc}"
+    if any(not (directory / name).exists() for name in UCM_FILES):
+        return False, "恢复 UCM 文件失败：原 UCM 文件未全部恢复"
+    return True, ""
 
 PROFILE_DEFAULTS = {
     "enabled": True,            # 游戏配置：是否启用"按游戏配置文件"
@@ -686,7 +760,9 @@ def status_payload(dd):
         "streams": streams,
         "profile_key": active_profile_key(dd, running),
         "snapshot": st.get("snapshot") if st else None,
-        "ucm_files": [f for f in UCM_FILES if (UCM_DIR / f).exists()],
+        "ucm_files": ucm_originals(),
+        "ucm_backups": ucm_backups(),
+        "sink_channels": channel_count(sink.get("sample_specification")) if sink else None,
     }
 
 

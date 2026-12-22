@@ -10,7 +10,7 @@ SteamOS / Decky Loader 插件：为 **DualSense（PS5）手柄**恢复并增强*
 > [!NOTE]
 > 非官方项目，与 Valve、Sony、Capcom 无关。
 
-![DS5-Haptics Decky 面板：未进游戏、游戏内已启用、游戏内已关闭三种状态](docs/screenshot.png)
+![DS5-Haptics Decky 面板：UCM 未关闭时的入口页，以及 UCM 已关闭后的配置页](docs/screenshot.png)
 
 ## 功能
 
@@ -21,6 +21,7 @@ SteamOS / Decky Loader 插件：为 **DualSense（PS5）手柄**恢复并增强*
 - **手动刷新**：「高级 → 刷新震动」可强制重试建立触觉流。
 - **退出自动恢复**：游戏退出或关闭震动后，恢复进入游戏前的声道音量与默认输出设备。
 - **状态可见**：面板显示震动强度、触觉流（成功编号 / 未建立）、输出流、四声道支持和当前配置。
+- **UCM 面板开关**：原始 UCM 文件存在时只显示入口页和「关闭 UCM」按钮；成功关闭后显示配置页，并在底部提供「恢复 UCM」。游戏运行中禁止切换 UCM。
 
 ## 工作原理
 
@@ -44,7 +45,7 @@ DualSense 的触觉由音频驱动：USB 连接时控制器暴露一个 4 声道
 | 系统 | SteamOS（Steam Deck 或 SteamOS 桌面机），已安装 [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) |
 | 手柄 | DualSense / DualSense Edge，**USB 有线连接** |
 | 游戏 | 支持 DualSense 音频触觉的 Steam 游戏；《怪物猎人荒野》已实测 |
-| 系统配置 | 先完成 [UCM 修复](#ucm-修复) |
+| 系统配置 | 首次使用在插件面板关闭 UCM（插件需要 root 权限）；也可用 [UCM 修复](#ucm-修复) 脚本作为后备 |
 
 ## 安装
 
@@ -84,22 +85,28 @@ sudo bash scripts/uninstall-decky-plugin.sh
 
 ## UCM 修复
 
-DualSense 的音频触觉依赖 4 声道音频接口。新版 `alsa-ucm-conf` 中的 DualSense 拆分 profile 会破坏这条通路，需要把 `DualSense-PS5.conf` 与 `DualSense-PS5-HiFi.conf` 改名，让 PipeWire 回退到通用的 4 声道枚举（Analog Surround 4.0）：
+DualSense 的音频触觉依赖 4 声道音频接口。新版 `alsa-ucm-conf` 中的 DualSense 拆分 profile 会破坏这条通路，需要禁用 `DualSense-PS5.conf` 与 `DualSense-PS5-HiFi.conf`，让 PipeWire 回退到通用的 4 声道枚举（Analog Surround 4.0）。
+
+插件面板内置了关闭 / 恢复 UCM 的入口。首次打开面板时，若原始 UCM 文件存在，只会显示入口页和「关闭 UCM」按钮：
+
+1. 点击「关闭 UCM」，插件会把这两个原文件改名为 `.bak`。
+2. 如果 DS5 当前已是 4 声道，直接成功；否则重启用户级 `wireplumber` / `pipewire`，最多等待 3 秒确认 DS5 变为 4 声道。
+3. 3 秒内未确认到 4 声道会恢复原 UCM 文件，并显示错误原因。
+4. 关闭成功后显示完整配置页；配置页底部的「恢复 UCM」可恢复原始配置（需要对应的 `.bak` 存在，否则会提示 `.bak不存在`）。
+
+游戏运行中禁止切换 UCM（入口页的「关闭 UCM」和配置页的「恢复 UCM」按钮均禁用，其他配置仍可修改）；退出游戏后切换。SteamOS 或 `alsa-ucm-conf` 更新可能还原这两个文件，下次打开面板会重新显示入口页，再点一次「关闭 UCM」即可。
+
+页面选择只在打开面板或执行 UCM 操作后重新判断；现有每 2 秒的状态刷新仍会更新其他界面信息，但不会自动切换入口页 / 配置页。
+
+> [!NOTE]
+> 为修改系统 UCM 文件，插件后端以 root 权限运行（`plugin.json` 的 `root` flag）。
+
+手动脚本仍可作为后备使用：
 
 ```bash
 sudo bash scripts/fix-dualsense-ucm.sh
-```
-
-完成后重新插拔手柄，并在系统音频设置中确认手柄显示为 **Analog Surround 4.0**。
-
-恢复系统原始配置：
-
-```bash
 sudo bash scripts/restore-dualsense-ucm.sh
 ```
-
-> [!IMPORTANT]
-> SteamOS 或 `alsa-ucm-conf` 更新可能恢复这两个文件。插件检测到后会在面板中提示，此时重新运行 UCM 修复脚本即可。
 
 ## 使用
 
@@ -107,6 +114,8 @@ sudo bash scripts/restore-dualsense-ucm.sh
 
 | 控件 | 说明 |
 | --- | --- |
+| **关闭 UCM** | UCM 原文件存在时显示在入口页；游戏运行中禁用。关闭成功后显示配置页。 |
+| **恢复 UCM** | 配置页底部的按钮；需要对应 `.bak` 存在，否则提示 `.bak不存在`。游戏运行中禁用。 |
 | **启用震动** | 游戏内：立即生效 / 立即恢复；未进入游戏：仅保存，下次进入游戏自动启用。需要 DualSense 已连接。 |
 | **按游戏配置文件** | 仅在游戏运行时显示。开启后该游戏使用独立配置（首次开启时从默认配置复制）；关闭后改用默认配置。 |
 | **震动强度** | 0–200%，步进 5；仅在启用后可调，实时生效。预设：默认 100、推荐 130、真实 150。 |
@@ -116,6 +125,7 @@ sudo bash scripts/restore-dualsense-ucm.sh
 
 > [!NOTE]
 > 自动启用等待期间与刷新期间，除状态显示外的控件均被锁定；切换期间仍可调整强度，并采用最后的值。
+> 游戏运行中「关闭 UCM」和「恢复 UCM」按钮禁用，其他配置控件保持可修改。
 
 ### 自动启用流程
 
@@ -158,7 +168,8 @@ Profile 字段：
 | 触觉流一直「未建立」 | 确认游戏支持音频触觉、手柄为 USB 连接、UCM 修复未被系统更新还原；进入游戏并等游戏音频流出声后再试。 |
 | 提示「切换失败」 | 再次点击「启用震动」重试，每次都会重新实际探测；仍失败可试「高级 → 刷新震动」。自动启用失败会把该配置的「启用震动」回退为关闭。 |
 | 震动偏弱 | 不同游戏或场次的触觉幅度不同，可提高强度（最高 200）；也可能是本局初始化不完整，尝试「刷新震动」。 |
-| 面板提示 UCM 配置被系统更新还原 | 在桌面终端重新运行 `sudo bash scripts/fix-dualsense-ucm.sh`，然后重新插拔手柄。 |
+| 面板又回到 UCM 入口页 | 原始 UCM 文件存在，通常是 SteamOS 更新还原了配置。未运行游戏时点击「关闭 UCM」即可。 |
+| 关闭 UCM 提示 3 秒超时 | 插件会恢复原 UCM 文件并提示原因。确认 DualSense 已 USB 连接后重新点击「关闭 UCM」。 |
 
 日志：
 
@@ -185,6 +196,7 @@ python3 mhwild_haptics.py profiles --json
 ```bash
 pnpm install --frozen-lockfile
 pnpm build   # 生成 src/version.ts、类型检查并产出 dist/index.js
+python3 -m unittest discover -s tests -v
 ```
 
 手动打包（zip 顶层目录必须为 `DS5-Haptics/`）：
@@ -219,6 +231,7 @@ git push origin vX.Y.Z
 ├── src/index.tsx                 # QAM 面板（React / @decky/ui）
 ├── plugin.json                   # Decky 插件清单
 ├── package.json                  # 前端依赖与构建脚本
+├── tests/test_ucm_control.py     # UCM 文件 / 操作逻辑单元测试
 ├── scripts/
 │   ├── fix-dualsense-ucm.sh      # 禁用 DualSense 拆分 UCM，暴露 4 声道
 │   ├── restore-dualsense-ucm.sh  # 恢复原始 UCM
@@ -234,4 +247,4 @@ git push origin vX.Y.Z
 - 是否支持音频触觉取决于游戏本身，插件无法为不支持的游戏创建触觉。
 - 仅支持 USB 连接，蓝牙连接不在支持范围内。
 - 运行环境按 SteamOS 默认的 `deck` 用户（`/home/deck`、UID 1000）编写。
-- SteamOS 更新可能重置 UCM 配置，需要重新运行修复脚本。
+- SteamOS 更新可能重置 UCM 配置，入口页会重新出现，可在未运行游戏时再次点击「关闭 UCM」。

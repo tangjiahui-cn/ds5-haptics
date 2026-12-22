@@ -10,7 +10,7 @@ A SteamOS / Decky Loader plugin that restores and enhances **audio-based haptics
 > [!NOTE]
 > Unofficial project. Not affiliated with Valve, Sony, or Capcom.
 
-![DS5-Haptics Decky panel: no game running, enabled in-game, and disabled in-game](docs/screenshot.png)
+![DS5-Haptics Decky panel: the UCM entry page when UCM is still enabled, and the configuration page after UCM is closed](docs/screenshot.png)
 
 ## Features
 
@@ -21,6 +21,7 @@ A SteamOS / Decky Loader plugin that restores and enhances **audio-based haptics
 - **Manual refresh**: Advanced → Refresh Vibration forces a retry.
 - **Automatic restore**: On game exit or when vibration is turned off, the channel volumes and default output device are restored to their pre-game values.
 - **Visible state**: The panel shows vibration strength, the haptic stream (index or not established), the output stream, 4-channel support, and the active profile.
+- **UCM panel toggle**: While the original UCM files exist, only the entry page and a 「关闭 UCM」 (Close UCM) button are shown; after a successful close the configuration page appears with a 「恢复 UCM」 (Restore UCM) button at the bottom. UCM switching is disabled while a game is running.
 
 ## How it works
 
@@ -44,7 +45,7 @@ What the plugin does:
 | OS | SteamOS (Steam Deck or a SteamOS desktop) with [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) installed |
 | Controller | DualSense / DualSense Edge, connected over **USB** |
 | Game | A Steam game with DualSense audio haptics; *Monster Hunter Wilds* is tested |
-| System setup | Complete the [UCM fix](#ucm-fix) first |
+| System setup | On first use, close UCM from the plugin panel (the plugin requires root); the [UCM fix](#ucm-fix) scripts remain a fallback |
 
 ## Installation
 
@@ -84,22 +85,28 @@ The uninstall script removes only the plugin itself and keeps the configuration 
 
 ## UCM fix
 
-DualSense audio haptics depend on a 4-channel audio interface. The split DualSense profile in recent `alsa-ucm-conf` releases breaks that path, so the two files `DualSense-PS5.conf` and `DualSense-PS5-HiFi.conf` must be renamed to let PipeWire fall back to the generic 4-channel device (Analog Surround 4.0):
+DualSense audio haptics depend on a 4-channel audio interface. The split DualSense profile in recent `alsa-ucm-conf` releases breaks that path, so the two files `DualSense-PS5.conf` and `DualSense-PS5-HiFi.conf` must be disabled to let PipeWire fall back to the generic 4-channel device (Analog Surround 4.0).
+
+The plugin panel provides the close/restore entry points. On first open, if the original UCM files exist, only the entry page with an 「关闭 UCM」 (Close UCM) button is shown:
+
+1. Click 「关闭 UCM」 to rename the two original files to `.bak`.
+2. If the DualSense is already a 4-channel device, the close succeeds immediately; otherwise the plugin restarts the user-level `wireplumber` / `pipewire` services and waits up to 3 seconds for a 4-channel DualSense.
+3. If no 4-channel device is confirmed within 3 seconds, the original UCM files are restored and an error reason is shown.
+4. After a successful close, the full configuration page appears. The 「恢复 UCM」 (Restore UCM) button at the bottom restores the original configuration; it requires the matching `.bak` files and reports `.bak不存在` if any are missing.
+
+UCM switching is disabled while a game is running: the 「关闭 UCM」 and 「恢复 UCM」 buttons are disabled while the other configuration controls remain editable. Switch after exiting the game. SteamOS or `alsa-ucm-conf` updates may restore the files; the entry page appears again the next time the panel is opened, and clicking 「关闭 UCM」 once more is enough.
+
+Page selection is re-evaluated only when the panel opens or after a UCM operation. The existing 2-second status refresh continues to update other fields but does not switch the UCM page automatically.
+
+> [!NOTE]
+> To modify system UCM files, the plugin backend runs as root (`root` flag in `plugin.json`).
+
+The manual scripts remain available as a fallback:
 
 ```bash
 sudo bash scripts/fix-dualsense-ucm.sh
-```
-
-Reconnect the controller afterwards and confirm that the system audio settings show it as **Analog Surround 4.0**.
-
-To restore the original system configuration:
-
-```bash
 sudo bash scripts/restore-dualsense-ucm.sh
 ```
-
-> [!IMPORTANT]
-> SteamOS or `alsa-ucm-conf` updates may restore these files. When the plugin detects this, it shows a warning in the panel; run the UCM fix script again.
 
 ## Usage
 
@@ -107,6 +114,8 @@ Open QAM → Decky → **DS5-Haptics**.
 
 | Control | Description |
 | --- | --- |
+| **关闭 UCM** (Close UCM) | Shown on the entry page when original UCM files exist; disabled while a game is running. On success, shows the configuration page. |
+| **恢复 UCM** (Restore UCM) | Bottom of the configuration page; requires matching `.bak` files, otherwise reports `.bak不存在`. Disabled while a game is running. |
 | **启用震动** (Enable Vibration) | In-game: applies or restores immediately. Outside a game: saves only and auto-enables on the next launch. Requires the DualSense to be connected. |
 | **按游戏配置文件** (Per-game profile) | Shown only while a game is running. When on, the game uses its own profile (copied from the default profile on first use); when off, the default profile is used. |
 | **震动强度** (Vibration strength) | 0–200%, step 5; adjustable only while enabled, applied live. Presets: Default 100, Recommended 130, Real 150. |
@@ -116,6 +125,7 @@ Open QAM → Decky → **DS5-Haptics**.
 
 > [!NOTE]
 > While waiting for auto-enable or refreshing, all controls other than status fields are locked. During a switch, vibration strength remains adjustable and the latest value is used.
+> While a game is running, the 「关闭 UCM」 and 「恢复 UCM」 buttons are disabled; other configuration controls remain editable.
 
 ### Auto-enable sequence
 
@@ -158,7 +168,8 @@ Profile fields:
 | Haptic stream stays "未建立" (not established) | Check that the game supports audio haptics, the controller is connected over USB, and the UCM fix was not reverted by an update. Start the game and wait until its audio stream is active, then try again. |
 | It reports "切换失败" (switch failed) | Click Enable Vibration again; every click probes again from scratch. If it still fails, try Advanced → Refresh Vibration. A failed auto-enable sets Enable Vibration back to off for that profile. |
 | Vibration feels weak | Haptic amplitude varies between games and sessions. Raise the strength (up to 200), or try Refresh Vibration if the session initialized incompletely. |
-| Panel warns that the UCM config was restored by an update | Re-run `sudo bash scripts/fix-dualsense-ucm.sh` in a desktop terminal, then reconnect the controller. |
+| Panel returns to the UCM entry page | Original UCM files exist again, usually because a SteamOS update restored them. While no game is running, click 「关闭 UCM」. |
+| Close UCM reports a 3-second timeout | The plugin restores the original UCM files and shows the reason. Confirm the DualSense is connected over USB, then click 「关闭 UCM」 again. |
 
 Logs:
 
@@ -185,6 +196,7 @@ python3 mhwild_haptics.py profiles --json
 ```bash
 pnpm install --frozen-lockfile
 pnpm build   # generates src/version.ts, type-checks, and builds dist/index.js
+python3 -m unittest discover -s tests -v
 ```
 
 Manual packaging (the zip's top-level directory must be `DS5-Haptics/`):
@@ -219,6 +231,7 @@ git push origin vX.Y.Z
 ├── src/index.tsx                 # QAM panel (React / @decky/ui)
 ├── plugin.json                   # Decky plugin manifest
 ├── package.json                  # Frontend dependencies and build script
+├── tests/test_ucm_control.py     # Unit tests for UCM file / operation logic
 ├── scripts/
 │   ├── fix-dualsense-ucm.sh      # Disables the split DualSense UCM to expose 4 channels
 │   ├── restore-dualsense-ucm.sh  # Restores the original UCM configuration
@@ -234,4 +247,4 @@ git push origin vX.Y.Z
 - Audio haptics support depends on the game; the plugin cannot create haptics for games that lack it.
 - USB only; Bluetooth is not supported.
 - The runtime assumes the default SteamOS `deck` user (`/home/deck`, UID 1000).
-- SteamOS updates may reset the UCM configuration, requiring the fix script to be run again.
+- SteamOS updates may reset the UCM configuration; the entry page appears again and 「关闭 UCM」 can be clicked once more while no game is running.
